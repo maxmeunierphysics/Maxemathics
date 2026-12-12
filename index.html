@@ -74,6 +74,23 @@ dd{text-align:right;font-weight:600;white-space:nowrap;padding-left:10px}
 .sol.like{border-color:var(--co2)}
 .badge{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:9px;background:var(--co);color:#fff;vertical-align:middle}
 .stack{display:grid;gap:16px;align-content:start}
+/* vue curseurs */
+.slv{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.slplot{order:-1;position:sticky;top:var(--hh,100px);z-index:3;background:var(--bg);padding-bottom:6px}
+.slplot .kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.slplot .kpi{padding:7px 9px}.slplot .kpi b{font-size:clamp(15px,4vw,22px)}
+.slfig{height:min(260px,32vh)}
+.slside{display:grid;gap:16px;align-content:start}
+@media(min-width:620px){.slv{grid-template-columns:minmax(270px,2fr) minmax(0,3fr)}.slplot{order:0;align-self:start}.slfig{height:max(170px,min(380px,calc(100vh - var(--hh,100px) - 150px)))}}
+@media(max-height:500px){header h1{display:none}.tabs button{min-height:40px}.slplot .kpi{padding:5px 8px}.slplot .kpi span{font-size:11px}main{padding-top:10px}}
+.sr{padding:10px 0;border-bottom:1px solid var(--line)}.sr:last-child{border-bottom:0}
+.srt{display:flex;justify-content:space-between;gap:10px;font-size:15px}.srt b{white-space:nowrap;color:var(--co2)}
+.sr input[type=range]{width:100%;height:34px;accent-color:var(--co);margin:2px 0}
+.srm{display:flex;justify-content:space-between;font-size:11px;color:var(--mut)}
+.chips{display:grid;gap:10px;padding:6px 0 10px}.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.grp b{width:100%;font-size:13px;color:var(--mut)}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:16px;min-height:34px;padding:0 12px;font-size:14px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--co);border-color:var(--co);color:#fff}
+.sub2{display:block;font-size:12px;color:var(--mut)}
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,10px);background:rgba(10,13,24,.94);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:9}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 </style>
@@ -83,12 +100,14 @@ dd{text-align:right;font-weight:600;white-space:nowrap;padding-left:10px}
     <button role="tab" data-t="ring" aria-selected="true">Anneau</button>
     <button role="tab" data-t="meas" aria-selected="false">Mesure</button>
     <button role="tab" data-t="sq" aria-selected="false">Squeezing</button>
+    <button role="tab" data-t="sl" aria-selected="false">Curseurs</button>
   </nav>
 </header>
 <main>
   <section id="ring" class="cols"></section>
   <section id="meas" class="cols" hidden></section>
   <section id="sq" class="cols" hidden></section>
+  <section id="sl" class="slv" hidden></section>
 </main>
 <div id="toast" role="status"></div>
 <script src="physics.js"></script>

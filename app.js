@@ -19,6 +19,7 @@ const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('
 const DEF = {
   tab: 'ring', lam: 1560, R: 302.9, ng: 2.1, neff: 1.9, loss: 0.03, K1: 0.2, K2: 0.2, Pin: 10, cfg: 'ap',
   mLam: 1560, mW: 0.3, mWu: 'pm', mER: 6, mNg: 2.1,
+  sl: ['R', 'loss', 'K1', 'ratio', 'th'], slPlot: 'spec', link: 'off',
   nl: 'chi3', ratio: 50, esc: 60, outdB: 3, qe: 90, vis: 95, th: 20, f: 10, lw: 150, iSm: -3, iSp: 8
 };
 const V = Object.assign({}, DEF, store.get('v', {}));
@@ -42,7 +43,7 @@ function fmt(v, d = 4) {
 const dBs = v => (v > 0 ? '+' : '') + fmt(v, 3);
 
 /* ---------- briques d'interface ---------- */
-const inputs = {}, updaters = [];
+const inputs = {}, updaters = [], segSyncs = [], lastRing = {}, lastSq = {};
 function field(id, lab, unit, hint) {
   const inp = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', value: String(V[id]).replace('.', ','), 'aria-label': lab });
   inp.addEventListener('input', () => { const v = num(inp.value), ok = isFinite(v); inp.classList.toggle('err', !ok); if (ok) { V[id] = v; save(); update(); } });
@@ -57,7 +58,7 @@ function seg(id, opts, after) {
   const g = el('span', { class: 'seg' });
   const sync = () => g.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === V[id])));
   for (const [v, t] of opts) g.append(el('button', { 'data-v': v, text: t, onclick: () => { V[id] = v; save(); sync(); after && after(); update(); } }));
-  sync(); return g;
+  sync(); segSyncs.push(sync); return g;
 }
 const kpi = (label, val, unit, hl) => el('div', { class: 'kpi' + (hl ? ' hl' : '') }, el('span', { text: label }), el('b', {}, val, unit ? el('i', { text: unit }) : null));
 const rows = list => el('dl', {}, ...list.filter(Boolean).flatMap(([k, v, h]) => [el('dt', {}, k, h ? el('small', { text: h }) : null), el('dd', { text: v })]));
@@ -126,7 +127,7 @@ function ringNow() {
 }
 function updateRing() {
   const ad = V.cfg === 'ad'; k2Row.hidden = !ad;
-  const r = ringNow();
+  const r = ringNow(); lastRing.r = r;
   if (!r) { ringKpi.replaceChildren(el('p', { class: 'note', text: 'Vérifie les valeurs : rayon, indices et couplages doivent être positifs, couplage < 100 %.' })); ringOut.replaceChildren(); drawRing(null); return; }
   const fwPm = r.FWHMm * 1e12;
   ringKpi.replaceChildren(
@@ -156,7 +157,7 @@ function updateRing() {
   ]));
   const span = Math.min(3 * r.FWHMm, r.FSRm / 2), useNm = span > 2e-9, k = useNm ? 1e9 : 1e12, xs = [], th = [], dr = [];
   for (let i = 0; i <= 400; i++) { const d = -span + 2 * span * i / 400, s = P.spectrum(r, ad, 2 * Math.PI * d / r.FSRm); xs.push(d * k); th.push(s.thru); dr.push(s.drop); }
-  drawRing({ xr: [-span * k, span * k], yr: [0, 1], xl: `Désaccord Δλ (${useNm ? 'nm' : 'pm'})`, yl: 'Transmission', series: [{ xs, ys: th, color: 'var(--co2)' }].concat(ad ? [{ xs, ys: dr, color: 'var(--or)' }] : []) });
+  drawRing(lastRing.plot = { xr: [-span * k, span * k], yr: [0, 1], xl: `Désaccord Δλ (${useNm ? 'nm' : 'pm'})`, yl: 'Transmission', series: [{ xs, ys: th, color: 'var(--co2)' }].concat(ad ? [{ xs, ys: dr, color: 'var(--or)' }] : []) });
   ringLeg.replaceChildren(legend([['var(--co2)', 'Through']].concat(ad ? [['var(--or)', 'Drop']] : [])));
 }
 
@@ -222,10 +223,11 @@ function updateSq() {
   const chi3 = V.nl === 'chi3';
   const etaOut = 10 ** (-V.outdB / 10), eta = (V.esc / 100) * etaOut * (V.qe / 100) * (V.vis / 100) ** 2;
   const ok = V.ratio > 0 && V.ratio < 100 && V.lw > 0 && V.f >= 0 && eta >= 0 && eta <= 1 && V.th >= 0;
-  if (!ok) { sqKpi.replaceChildren(el('p', { class: 'note', text: 'Vérifie les valeurs : pompe entre 0 et 100 % du seuil, efficacités ≤ 100 %.' })); sqOut.replaceChildren(); drawSq(null); }
+  if (!ok) { lastSq.ok = false; sqKpi.replaceChildren(el('p', { class: 'note', text: 'Vérifie les valeurs : pompe entre 0 et 100 % du seuil, efficacités ≤ 100 %.' })); sqOut.replaceChildren(); drawSq(null); }
   else {
     const w = V.f / (V.lw / 2), theta = V.th / 1000, x = chi3 ? V.ratio / 100 : Math.sqrt(V.ratio / 100);
     const s = P.squeeze({ x, eta, w, theta }), opt = P.optimum({ eta, w, theta }, chi3);
+    Object.assign(lastSq, { ok: true, s, opt, eta, w, theta, chi3 });
     sqKpi.replaceChildren(
       kpi('Squeezing mesuré', dBs(P.dB(s.SmM)), 'dB', true),
       kpi('Anti-squeezing', dBs(P.dB(s.SpM)), 'dB'),
@@ -241,8 +243,8 @@ function updateSq() {
     ]));
     const xs = [], ym = [], yp = [], yi = [];
     for (let i = 1; i < 300; i++) { const rr = i / 300, xx = chi3 ? rr : Math.sqrt(rr), q = P.squeeze({ x: xx, eta, w, theta }); xs.push(rr * 100); ym.push(P.dB(q.SmM)); yp.push(P.dB(q.SpM)); yi.push(P.dB(q.Sm)); }
-    const lo = Math.max(-25, Math.floor(Math.min(...yi, ...ym) - 1)), hi = Math.min(30, Math.ceil(Math.max(...yp) + 1));
-    drawSq({ xr: [0, 100], yr: [lo, Math.max(hi, 1)], xl: 'Pompe P / P_seuil (%)', yl: 'Bruit / grenaille (dB)', hlines: [0],
+    const lo = Math.max(-25, Math.floor(Math.min(...yi, ...ym) - 1)), hi = Math.min(30, Math.ceil(Math.max(...yp.slice(0, 270)) + 1)); // échelle jusqu'à 90 % du seuil
+    drawSq(lastSq.plot = { xr: [0, 100], yr: [lo, Math.max(hi, 1)], xl: 'Pompe P / P_seuil (%)', yl: 'Bruit / grenaille (dB)', hlines: [0],
       series: [{ xs, ys: yi, color: 'var(--mut)', dash: '5 4', w: 1.6 }, { xs, ys: ym, color: 'var(--ok)' }, { xs, ys: yp, color: 'var(--or)' }],
       marks: [{ x: V.ratio, color: 'var(--co2)' }] });
   }
@@ -258,15 +260,106 @@ function updateSq() {
   ]));
 }
 
+
+/* =========================================================
+   Onglet CURSEURS : curseurs choisis d'un côté, graphique et résultats de l'autre
+   ========================================================= */
+const SL = [ // id, libellé, unité, min, max, échelle log, groupe
+  ['lam', 'Longueur d’onde λ₀', 'nm', 1200, 2000, false, 'Anneau'],
+  ['R', 'Rayon R', 'µm', 5, 3000, true, 'Anneau'],
+  ['ng', 'Indice de groupe ng', '', 1.3, 4.5, false, 'Anneau'],
+  ['loss', 'Pertes de propagation', 'dB/cm', 0.001, 10, true, 'Anneau'],
+  ['K1', 'Couplage bus 1 (κ₁²)', '%', 0.001, 60, true, 'Anneau'],
+  ['K2', 'Couplage bus 2 (κ₂²)', '%', 0.001, 60, true, 'Anneau'],
+  ['Pin', 'Puissance dans le bus', 'mW', 0.1, 1000, true, 'Anneau'],
+  ['ratio', 'Pompe P / P_seuil', '%', 1, 99.9, false, 'Squeezing'],
+  ['esc', 'Extraction η_esc', '%', 1, 100, false, 'Squeezing'],
+  ['outdB', 'Pertes de sortie', 'dB', 0, 20, false, 'Squeezing'],
+  ['qe', 'Efficacité quantique', '%', 30, 100, false, 'Squeezing'],
+  ['vis', 'Visibilité homodyne', '%', 50, 100, false, 'Squeezing'],
+  ['th', 'Bruit de phase (RMS)', 'mrad', 0, 300, false, 'Squeezing'],
+  ['f', 'Fréquence d’analyse Ω/2π', 'MHz', 0.1, 10000, true, 'Squeezing'],
+  ['lw', 'Largeur de la cavité', 'MHz', 1, 10000, true, 'Squeezing']
+];
+const N = 1000;
+const toPos = (d, v) => { const [, , , lo, hi, lg] = d; v = Math.min(hi, Math.max(lo, v)); return Math.round(N * (lg ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo))); };
+const fromPos = (d, p) => { const [, , , lo, hi, lg] = d; const v = lg ? lo * (hi / lo) ** (p / N) : lo + (hi - lo) * p / N; return +v.toPrecision(4); };
+const slList = el('div'), slChoose = el('div', { class: 'chips', hidden: true }), slKpi = el('div', { class: 'kpis' }), slFig = el('div', { class: 'fig slfig' }), slLeg = el('div'), slNote = el('p', { class: 'note' });
+const drawSl = chart(slFig), slRows = {};
+function renderChooser() {
+  slChoose.replaceChildren(...['Anneau', 'Squeezing'].map(g => el('div', { class: 'grp' }, el('b', { text: g }),
+    ...SL.filter(d => d[6] === g).map(d => el('button', { class: 'chip', text: d[1], 'aria-pressed': String(V.sl.includes(d[0])), onclick: () => {
+      V.sl = V.sl.includes(d[0]) ? V.sl.filter(x => x !== d[0]) : [...V.sl, d[0]]; save(); renderChooser(); renderSliders(); update();
+    } })))));
+}
+function renderSliders() {
+  for (const k in slRows) delete slRows[k];
+  const ds = SL.filter(d => V.sl.includes(d[0]));
+  slList.replaceChildren(...(ds.length ? ds.map(d => {
+    const val = el('b'), rng = el('input', { type: 'range', min: 0, max: N, step: 1, value: toPos(d, V[d[0]]), 'aria-label': d[1] });
+    rng.addEventListener('input', () => { setVal(d[0], fromPos(d, +rng.value)); save(); update(); });
+    const row = el('div', { class: 'sr' }, el('div', { class: 'srt' }, el('span', { text: d[1] }), val), rng,
+      el('div', { class: 'srm' }, el('span', { text: fmt(d[3]) + ' ' + d[2] }), el('span', { text: d[5] ? 'échelle log' : '' }), el('span', { text: fmt(d[4]) + ' ' + d[2] })));
+    slRows[d[0]] = { d, val, rng, row };
+    return row;
+  }) : [el('p', { class: 'note', text: 'Aucun curseur : touche « Choisir les curseurs ».' })]));
+}
+function updateSl() {
+  for (const id in slRows) {
+    const { d, val, rng } = slRows[id], locked = V.link === 'on' && (id === 'esc' || id === 'lw');
+    val.textContent = fmt(V[id]) + (d[2] ? ' ' + d[2] : '') + (locked ? ' · lié' : '');
+    rng.disabled = locked;
+    if (document.activeElement !== rng) rng.value = toPos(d, V[id]);
+  }
+  const r = lastRing.r;
+  if (V.slPlot === 'spec') {
+    if (!r) { slKpi.replaceChildren(); drawSl(null); slNote.textContent = 'Paramètres de l’anneau invalides.'; return; }
+    slNote.textContent = 'Régime : ' + r.regime + (V.cfg === 'ad' ? ' · drop à résonance ' + fmt(r.Tdrop * 100, 3) + ' %' : '');
+    slKpi.replaceChildren(kpi('Q chargé', fmt(r.QL), '', true), kpi('Largeur', fmt(r.dnu / 1e6, 3), 'MHz'), kpi('Extinction', fmt(r.ER, 3), 'dB'), kpi('η_esc', fmt(r.etaEsc * 100, 3), '%'));
+    drawSl(lastRing.plot);
+    slLeg.replaceChildren(legend([['var(--co2)', 'Through']].concat(V.cfg === 'ad' ? [['var(--or)', 'Drop']] : [])));
+    return;
+  }
+  if (!lastSq.ok) { slKpi.replaceChildren(); drawSl(null); slNote.textContent = 'Paramètres de squeezing invalides.'; return; }
+  const q = lastSq, s = q.s;
+  slKpi.replaceChildren(kpi('Squeezing', dBs(P.dB(s.SmM)), 'dB', true), kpi('Anti-squeezing', dBs(P.dB(s.SpM)), 'dB'), kpi('η totale', fmt(q.eta * 100, 3), '%'), kpi('Meilleur possible', dBs(P.dB(q.opt.SmM)), 'dB'));
+  slNote.textContent = `Pompe optimale : ${fmt(q.opt.ratio * 100, 3)} % du seuil` + (V.link === 'on' ? ' · η_esc et largeur suivent l’anneau' : '');
+  slLeg.replaceChildren(legend([['var(--ok)', 'Squeezing mesuré'], ['var(--or)', 'Anti-squeezing mesuré'], ['var(--mut)', 'Sans bruit de phase', true]]));
+  if (V.slPlot === 'sq') { drawSl(q.plot); return; }
+  const xs = [], ym = [], yp = [], yi = [], fmax = 3 * V.lw, x = q.chi3 ? V.ratio / 100 : Math.sqrt(V.ratio / 100);
+  for (let i = 0; i <= 300; i++) { const f = fmax * i / 300, w = f / (V.lw / 2), z = P.squeeze({ x, eta: q.eta, w, theta: q.theta }); xs.push(f); ym.push(P.dB(z.SmM)); yp.push(P.dB(z.SpM)); yi.push(P.dB(z.Sm)); }
+  const lo = Math.max(-25, Math.floor(Math.min(...yi, ...ym) - 1)), hi = Math.min(30, Math.ceil(Math.max(...yp) + 1));
+  drawSl({ xr: [0, fmax], yr: [lo, Math.max(hi, 1)], xl: 'Fréquence d’analyse Ω/2π (MHz)', yl: 'Bruit / grenaille (dB)', hlines: [0],
+    series: [{ xs, ys: yi, color: 'var(--mut)', dash: '5 4', w: 1.6 }, { xs, ys: ym, color: 'var(--ok)' }, { xs, ys: yp, color: 'var(--or)' }], marks: [{ x: V.f, color: 'var(--co2)' }] });
+}
+$('#sl').append(
+  el('div', { class: 'slside' },
+    el('div', { class: 'card' }, slList),
+    el('div', { class: 'card' },
+      el('div', { class: 'segrow' }, el('span', { text: 'Graphique' }), seg('slPlot', [['spec', 'Spectre'], ['sq', 'S vs pompe'], ['sqf', 'S vs Ω']])),
+      el('div', { class: 'segrow' }, el('span', { text: 'Anneau' }), seg('cfg', [['ap', 'All-pass'], ['ad', 'Add-drop']])),
+      el('div', { class: 'segrow' }, el('span', { text: 'Non-linéarité' }), seg('nl', [['chi3', 'χ(3)'], ['chi2', 'χ(2)']])),
+      el('div', { class: 'segrow' }, el('span', {}, 'Lier le squeezing à l’anneau', el('small', { class: 'sub2', text: 'η_esc et largeur calculés depuis l’anneau' })), seg('link', [['off', 'Non'], ['on', 'Oui']])),
+      el('div', { style: 'padding:10px 0 2px' }, el('button', { class: 'btn', text: 'Choisir les curseurs', onclick: () => { slChoose.hidden = !slChoose.hidden; } })),
+      slChoose)),
+  el('div', { class: 'slplot' }, slKpi, el('div', { class: 'card' }, slFig, slLeg, slNote)));
+renderChooser(); renderSliders();
+
 /* ---------- onglets ---------- */
 function showTab(t) {
   V.tab = t; save();
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
-  for (const id of ['ring', 'meas', 'sq']) $('#' + id).hidden = id !== t;
+  for (const id of ['ring', 'meas', 'sq', 'sl']) $('#' + id).hidden = id !== t;
   scrollTo(0, 0);
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.t));
-function update() { updateRing(); updateMeas(); updateSq(); }
+function update() {
+  updateRing();
+  if (V.link === 'on' && lastRing.r) { setVal('esc', lastRing.r.etaEsc * 100); setVal('lw', lastRing.r.dnu / 1e6); }
+  updateMeas(); updateSq(); updateSl(); segSyncs.forEach(f => f());
+}
+const setHH = () => document.documentElement.style.setProperty('--hh', document.querySelector('header').offsetHeight + 'px');
+addEventListener('resize', setHH); setHH();
 showTab(V.tab); update();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

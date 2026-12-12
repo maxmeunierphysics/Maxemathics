@@ -1,5 +1,5 @@
 // Microanneau — cache hors connexion (aucune requête vers l'extérieur)
-const C = 'anneau-v1';
+const C = 'anneau-v2';
 const CORE = ['./', './index.html', './physics.js', './app.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
